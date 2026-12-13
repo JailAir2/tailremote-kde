@@ -1,0 +1,76 @@
+pkgname=tailremote
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Pure-C11 remote desktop host for KDE Plasma over Tailscale"
+arch=('x86_64' 'aarch64')
+url="https://github.com/JailAir2/tailremote-kde"
+license=('AGPL-3.0-only')
+depends=('wayland' 'libpipewire' 'systemd-libs' 'wl-clipboard' 'curl')
+makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'python' 'wayland-protocols')
+optdepends=(
+    'tailscale: Tailnet HTTPS access and MagicDNS'
+    'libnotify: desktop notifications via notify-send'
+    'xdg-desktop-portal-kde: screen capture permission dialog'
+)
+install=tailremote.install
+options=('!debug')
+
+build() {
+    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
+    CFLAGS="${CFLAGS//-fexceptions/}"
+    CFLAGS="${CFLAGS//-fno-omit-frame-pointer/}"
+    export CFLAGS
+    if [[ ! -f "${root}/tailrtc/.deps/mbedtls-min/include/mbedtls/build_info.h" ]]; then
+        bash "${root}/tailrtc/scripts/build_mbedtls_min.sh"
+    fi
+    cmake -S "${root}/linux" -B "${srcdir}/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DTAILREMOTE_VERSION="${pkgver}"
+    cmake --build "${srcdir}/build"
+}
+
+check() {
+    ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
+    install -Dm755 "${srcdir}/build/tailremote" "${pkgdir}/usr/bin/tailremote"
+    strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
+        "${pkgdir}/usr/bin/tailremote"
+
+    install -Dm644 "${root}/linux/packaging/70-tailremote-uinput.rules" \
+        "${pkgdir}/usr/lib/udev/rules.d/70-tailremote-uinput.rules"
+
+    install -dm755 "${pkgdir}/usr/lib/systemd/user"
+    cat > "${pkgdir}/usr/lib/systemd/user/tailremote-host.service" <<'EOF'
+[Unit]
+Description=TailRemote KDE Plasma host
+After=plasma-core.target pipewire.service wireplumber.service
+PartOf=plasma-workspace.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tailremote up --web-dir /usr/share/tailremote/web
+Environment=PATH=/opt/tailscale:/opt/tailscale/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=plasma-workspace.target
+EOF
+
+    install -dm755 "${pkgdir}/usr/share/tailremote/web"
+    cp -a "${root}/web/." "${pkgdir}/usr/share/tailremote/web/"
+    python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/tailremote/web"
+    install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
+    ln -s /usr/share/tailremote/web/icon.svg \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
+    install -dm755 "${pkgdir}/usr/share/icons/hicolor/180x180/apps"
+    ln -s /usr/share/tailremote/web/icon-180.png \
+        "${pkgdir}/usr/share/icons/hicolor/180x180/apps/tailremote.png"
+    install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
+    ln -sf /usr/share/licenses/spdx/AGPL-3.0-only.txt \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

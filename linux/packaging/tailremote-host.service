@@ -1,0 +1,17 @@
+[Unit]
+Description=TailRemote KDE Plasma host
+Documentation=https://github.com/JailAir2/tailremote-kde
+After=plasma-core.target pipewire.service wireplumber.service
+PartOf=plasma-workspace.target
+
+[Service]
+Type=simple
+ExecStart=%h/Applications/TailRemote/bin/tailremote up --web-dir %h/Applications/TailRemote/web
+Environment=PATH=/opt/tailscale:/opt/tailscale/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=plasma-workspace.target
