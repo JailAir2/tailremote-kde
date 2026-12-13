@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -77,6 +78,50 @@ static int ts_reap_child_until(pid_t pid, int64_t deadline_ms, bool force_kill) 
         struct timespec nap = { .tv_sec = 0, .tv_nsec = 5 * 1000 * 1000 };
         nanosleep(&nap, NULL);
     }
+}
+
+/* Locate the tailscale CLI. deck-tailscale installs it in /opt/tailscale, which
+ * is often not on PATH (systemd user units, desktop launchers). */
+static const char *ts_cli_path(void) {
+    static char resolved[PATH_MAX];
+    static bool done = false;
+    if (done) return resolved;
+    done = true;
+
+    const char *env = getenv("TAILREMOTE_TAILSCALE");
+    if (env && env[0] && access(env, X_OK) == 0) {
+        snprintf(resolved, sizeof(resolved), "%s", env);
+        return resolved;
+    }
+
+    const char *fixed[] = {
+        "/opt/tailscale/tailscale",
+        "/opt/tailscale/bin/tailscale",
+        "/usr/bin/tailscale",
+        "/usr/local/bin/tailscale",
+        "/usr/sbin/tailscale",
+    };
+    for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); ++i) {
+        if (access(fixed[i], X_OK) == 0) {
+            snprintf(resolved, sizeof(resolved), "%s", fixed[i]);
+            return resolved;
+        }
+    }
+
+    const char *path = getenv("PATH");
+    while (path && *path) {
+        const char *colon = strchr(path, ':');
+        size_t dir_len = colon ? (size_t)(colon - path) : strlen(path);
+        if (dir_len > 0 && dir_len + 12 < sizeof(resolved)) {
+            snprintf(resolved, sizeof(resolved), "%.*s/tailscale", (int)dir_len, path);
+            if (access(resolved, X_OK) == 0) return resolved;
+        }
+        if (!colon) break;
+        path = colon + 1;
+    }
+
+    snprintf(resolved, sizeof(resolved), "tailscale");
+    return resolved;
 }
 
 static bool parse_digits(const char *s, size_t n, int *out) {
@@ -294,7 +339,7 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
     memset(out, 0, sizeof(*out));
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
 
-    char *argv[] = { "tailscale", "status", "--json", NULL };
+    char *argv[] = { (char *)ts_cli_path(), "status", "--json", NULL };
     char *raw = NULL;
     size_t raw_len = 0;
     int rc = run_cmd_capture(argv, &raw, &raw_len, 2 * 1024 * 1024);
@@ -385,7 +430,7 @@ int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
     snprintf(target_arg, sizeof(target_arg), "http://127.0.0.1:%u", (unsigned)local_port);
 
-    char *argv[] = { "tailscale", "serve", "--bg", https_arg, target_arg, NULL };
+    char *argv[] = { (char *)ts_cli_path(), "serve", "--bg", https_arg, target_arg, NULL };
     char *out = NULL;
     size_t out_len = 0;
     int rc = run_cmd_capture(argv, &out, &out_len, 8192);
@@ -411,7 +456,7 @@ int tr_tailscale_serve_stop(uint16_t https_port) {
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
     char https_arg[32];
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
-    char *argv[] = { "tailscale", "serve", https_arg, "off", NULL };
+    char *argv[] = { (char *)ts_cli_path(), "serve", https_arg, "off", NULL };
     int rc = run_cmd_capture(argv, NULL, NULL, 4096);
     return rc == 0 ? 0 : -1;
 }

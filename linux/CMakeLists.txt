@@ -50,6 +50,10 @@ target_link_options(tailhttp INTERFACE
 )
 target_link_libraries(tailhttp PRIVATE pthread)
 
+# xdg-shell is used by the Hub GUI window. The generated client code is checked
+# in, so a Deck build needs no wayland-scanner and no wayland-protocols.
+set(TR_WL_PROTOCOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/protocols")
+
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_tailscale.c
@@ -67,6 +71,9 @@ set(TR_LINUX_SOURCES
   src/tr_drop_kde.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
+  src/tr_panel_wayland.c
+  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/panel/MiniQr.c"
+  "${TR_WL_PROTOCOLS_DIR}/xdg-shell-protocol.c"
   src/main.c
 )
 
@@ -74,6 +81,8 @@ add_executable(tailremote ${TR_LINUX_SOURCES})
 target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${TR_WL_PROTOCOLS_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/panel"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
   set(TAILREMOTE_VERSION "2.0.0")

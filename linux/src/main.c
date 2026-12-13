@@ -3,6 +3,7 @@
 #include "tr_host.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
+#include "tr_panel.h"
 #include "tr_tailscale.h"
 
 #include <arpa/inet.h>
@@ -60,11 +61,17 @@ static void print_help(void) {
     printf(
         "TailRemote %s (KDE Plasma / SteamOS host)\n\n"
         "Usage:\n"
-        "  tailremote                  Show this help and the current status\n"
+        "  tailremote                  Open the TailRemote window (Hub UI)\n"
+        "  tailremote panel [options]  Open the TailRemote window (Hub UI)\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
         "  tailremote status           Show Tailscale, display and encoder status\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
+        "Options for 'panel':\n"
+        "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
+        "  --theme <colors.toml>       Override the theme palette file\n"
+        "  --render-preview <out.png>  Render a PNG screenshot of the window and exit\n"
+        "  --scale <1..4>              Scale factor for --render-preview (default: 2)\n\n"
         "Options for 'up':\n"
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
@@ -307,8 +314,16 @@ static int cmd_status(int argc, char **argv) {
     }
 
     printf("Status:     Running\n");
+    printf("Local:      http://127.0.0.1:%u\n", (unsigned)port);
 
     const char *url = tr_jv_str(tr_jv_get(root, "url"), "");
+    if (!url[0]) {
+        /* The host reports no Serve URL yet; ask Tailscale for the tailnet name. */
+        tr_ts_status_t ts;
+        if (tr_tailscale_query(&ts, TR_TS_DEFAULT_HTTPS_PORT) == 0 && ts.url[0]) {
+            url = ts.url;
+        }
+    }
     printf("URL:        %s\n", url[0] ? url : "(unavailable)");
 
     const tr_jv_t *direct = tr_jv_get(root, "direct");
@@ -456,6 +471,74 @@ static int cmd_status(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_panel(int argc, char **argv) {
+    tr_panel_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.host_port = 7442;
+    cfg.preview_scale = 2;
+
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            int p = atoi(argv[++i]);
+            if (p <= 0 || p > 65535) {
+                fprintf(stderr, "Invalid --port value\n");
+                return 1;
+            }
+            cfg.host_port = (uint16_t)p;
+        } else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
+            cfg.theme_path = argv[++i];
+        } else if (strcmp(argv[i], "--render-preview") == 0 && i + 1 < argc) {
+            cfg.render_preview_path = argv[++i];
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            int s = atoi(argv[++i]);
+            if (s < 1 || s > 4) {
+                fprintf(stderr, "Invalid --scale value (expected 1..4)\n");
+                return 1;
+            }
+            cfg.preview_scale = s;
+        } else if (strcmp(argv[i], "--fuzz-seed") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "Invalid --fuzz-seed value\n");
+                return 1;
+            }
+            const char *s = argv[++i];
+            char *end = NULL;
+            errno = 0;
+            unsigned long long v = strtoull(s, &end, 0);
+            if (s[0] < '0' || s[0] > '9' || errno != 0 || !end || *end != '\0') {
+                fprintf(stderr, "Invalid --fuzz-seed value\n");
+                return 1;
+            }
+            cfg.fuzz_seed = (uint64_t)v;
+        } else if (strcmp(argv[i], "--fuzz-steps") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "Invalid --fuzz-steps value\n");
+                return 1;
+            }
+            const char *s = argv[++i];
+            char *end = NULL;
+            errno = 0;
+            long long v = strtoll(s, &end, 10);
+            if (s[0] < '0' || s[0] > '9' || errno != 0 || !end || *end != '\0' || v < 1 || v > INT_MAX) {
+                fprintf(stderr, "Invalid --fuzz-steps value\n");
+                return 1;
+            }
+            cfg.fuzz_steps = (int)v;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            print_help();
+            return 0;
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            return 1;
+        }
+    }
+
+    if (cfg.render_preview_path && cfg.render_preview_path[0]) {
+        return tr_panel_render_preview(&cfg);
+    }
+    return tr_panel_run(&cfg);
+}
+
 static int cmd_up(int argc, char **argv) {
     tr_host_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -543,6 +626,10 @@ static int cmd_up(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
+        const char *wl = getenv("WAYLAND_DISPLAY");
+        if (wl && wl[0] != '\0') {
+            return cmd_panel(0, NULL);
+        }
         print_help();
         printf("\n");
         (void)cmd_status(0, NULL);
@@ -558,6 +645,12 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "panel") == 0) {
+        return cmd_panel(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "--render-preview") == 0) {
+        return cmd_panel(argc - 1, argv + 1);
     }
     if (strcmp(argv[1], "up") == 0) {
         return cmd_up(argc - 2, argv + 2);

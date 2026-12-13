@@ -19,7 +19,9 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------- checks ----
 [ "$(id -u)" -ne 0 ] || die "run install.sh as your desktop user, not with sudo"
 
-if ! command -v tailscale >/dev/null 2>&1; then
+if [ -x /opt/tailscale/tailscale ] || command -v tailscale >/dev/null 2>&1; then
+    say "tailscale CLI found"
+else
     warn "the 'tailscale' command was not found. Install deck-tailscale, or use --direct mode."
 fi
 
@@ -28,6 +30,12 @@ if [ -S "$RUNTIME_DIR/pipewire-0" ]; then
     say "PipeWire socket found"
 else
     warn "no PipeWire socket at $RUNTIME_DIR/pipewire-0. Is the Plasma desktop running?"
+fi
+
+if ldconfig -p 2>/dev/null | grep -q 'libcairo.so.2'; then
+    say "cairo found (needed by the TailRemote window)"
+else
+    warn "libcairo.so.2 was not found. The TailRemote window needs cairo and pango."
 fi
 
 if command -v busctl >/dev/null 2>&1; then
@@ -83,6 +91,24 @@ install -m 644 "$ROOT/linux/packaging/tailremote-host.service" "$PREFIX/tailremo
 mkdir -p "$HOME/.local/bin"
 ln -sf "$PREFIX/bin/tailremote" "$HOME/.local/bin/tailremote"
 
+# ------------------------------------------------------------- launcher ----
+say "installing the TailRemote desktop entry"
+APPS_DIR="$HOME/.local/share/applications"
+ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$APPS_DIR" "$ICON_DIR"
+sed -e "s|@PREFIX@|$PREFIX|g" "$ROOT/linux/packaging/tailremote.desktop" \
+    > "$APPS_DIR/tailremote.desktop"
+chmod 644 "$APPS_DIR/tailremote.desktop"
+if [ -f "$ROOT/web/icon.svg" ]; then
+    cp -f "$ROOT/web/icon.svg" "$ICON_DIR/tailremote.svg"
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
 # ---------------------------------------------------------- udev / uinput ----
 if [ -r /dev/uinput ] && [ -w /dev/uinput ]; then
     say "/dev/uinput is already writable, skipping the udev step"
@@ -119,6 +145,9 @@ printf '\n'
 cat <<EOF
 
 Installed. The host now starts with every Plasma session.
+
+Click "TailRemote" in the app menu (or run: tailremote panel) to open the
+TailRemote window.
 
   Status:  tailremote status
   Logs:    journalctl --user -u $SERVICE_NAME -n 50 --no-pager

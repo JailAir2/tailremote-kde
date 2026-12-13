@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TailRemote
+GenericName=Remote Desktop Host
+Comment=Share this screen over Tailscale
+Exec=@PREFIX@/bin/tailremote panel
+Icon=tailremote
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;tailscale;screen;share;
+StartupNotify=true
+StartupWMClass=tailremote

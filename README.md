@@ -22,7 +22,7 @@ the upstream author.
 | Display list | `hyprctl -j monitors` | `wl_output` |
 | Virtual displays | headless Hyprland outputs | not supported on KDE (clear error) |
 | Drag and drop into apps | layer-shell overlay + `hyprctl` | not supported on KDE (clipboard + Ctrl+V fallback) |
-| Hub panel | native 188 KB Wayland panel | removed; `tailremote` prints help and status |
+| Hub panel | `wlr-layer-shell` overlay | upstream panel restored as a normal `xdg_toplevel` window (title bar, movable, closable) |
 | Session service | `WantedBy=hyprland-session.target` | `WantedBy=plasma-workspace.target` |
 | Copy and paste | `wl-clipboard` | unchanged |
 | Audio | PipeWire | unchanged |
@@ -62,6 +62,10 @@ tailremote status
 journalctl --user -u tailremote-host.service -n 50 --no-pager
 ```
 
+Open the **TailRemote** entry in the app menu to see the Hub window (host
+status, share URL, QR code, peers, displays, sessions). The installer also puts
+`tailremote panel` in `~/.local/share/applications/tailremote.desktop`.
+
 Open the URL that `tailremote status` prints, or open
 `https://<machine>.<tailnet>.ts.net:7443` from the viewer device.
 
@@ -80,7 +84,9 @@ dialog` and the viewer gets no picture.
 `prebuilt/tailremote-linux-x86_64` was compiled with this tree on Ubuntu 24.04
 (glibc 2.38 symbols or older) and stripped. It needs
 `libwayland-client.so.0`, `libpipewire-0.3.so.0` and `libsystemd.so.0` at
-runtime, which SteamOS ships. **It was not run on a Steam Deck or on any KDE
+runtime, which SteamOS ships. The Hub window also loads `libcairo.so.2` and
+`libpango-1.0.so.0` at runtime with `dlopen`; Plasma needs cairo too, so both
+are usually present. **It was not run on a Steam Deck or on any KDE
 session before it was published.** If it does not start, run
 `TAILREMOTE_BUILD=1 ./install.sh` on a machine with the build dependencies, or
 copy a binary that you built yourself into `prebuilt/`.
